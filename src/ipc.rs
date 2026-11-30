@@ -77,7 +77,7 @@ pub fn start() -> Result<Channel<Message>> {
         .spawn(move || {
             let mut delay = Duration::from_millis(250);
             loop {
-                let result = stream(&socket_path(&original), &tx, &mut delay);
+                let result = stream(&original, &tx, &mut delay);
                 if tx.send(Message::Reset).is_err() {
                     break;
                 }
@@ -91,36 +91,47 @@ pub fn start() -> Result<Channel<Message>> {
     Ok(rx)
 }
 
-fn socket_path(original: &Path) -> PathBuf {
-    if original.exists() {
-        return original.to_owned();
-    }
+fn replacement_socket(original: &Path) -> Option<PathBuf> {
     // Niri names its socket niri.<Wayland display>.<PID>.sock.
-    let Some((parent, display)) = original.parent().zip(env::var("WAYLAND_DISPLAY").ok()) else {
-        return original.to_owned();
-    };
+    let parent = original.parent()?;
+    let display = env::var("WAYLAND_DISPLAY").ok()?;
     let prefix = format!("niri.{display}.");
+    let is_niri_socket = |name: &str| {
+        name.strip_prefix(&prefix)
+            .and_then(|suffix| suffix.strip_suffix(".sock"))
+            .is_some_and(|pid| pid.parse::<u32>().is_ok())
+    };
+    if !is_niri_socket(original.file_name()?.to_str()?) {
+        return None;
+    }
     fs::read_dir(parent)
         .ok()
         .into_iter()
         .flatten()
         .flatten()
         .filter(|entry| {
-            entry.file_type().is_ok_and(|kind| {
-                use std::os::unix::fs::FileTypeExt;
-                kind.is_socket()
-            }) && entry.file_name().to_str().is_some_and(|name| {
-                name.strip_prefix(&prefix)
-                    .and_then(|suffix| suffix.strip_suffix(".sock"))
-                    .is_some_and(|pid| pid.parse::<u32>().is_ok())
-            })
+            use std::os::unix::fs::FileTypeExt;
+            entry.path() != original
+                && entry.file_type().is_ok_and(|kind| kind.is_socket())
+                && entry.file_name().to_str().is_some_and(is_niri_socket)
         })
         .max_by_key(|entry| entry.metadata().and_then(|meta| meta.modified()).ok())
-        .map_or_else(|| original.to_owned(), |entry| entry.path())
+        .map(|entry| entry.path())
 }
 
 fn stream(path: &Path, tx: &SyncSender<Message>, delay: &mut Duration) -> Result<()> {
-    let mut socket = UnixStream::connect(path).with_context(|| path.display().to_string())?;
+    let (mut socket, path) = match UnixStream::connect(path) {
+        Ok(socket) => (socket, path.to_owned()),
+        Err(error) => match replacement_socket(path) {
+            Some(replacement) => (
+                UnixStream::connect(&replacement)
+                    .with_context(|| format!("connecting to {}", replacement.display()))?,
+                replacement,
+            ),
+            None => return Err(error).with_context(|| format!("connecting to {}", path.display())),
+        },
+    };
+    socket.set_read_timeout(Some(Duration::from_secs(3)))?;
     socket.write_all(b"\"EventStream\"\n")?;
     // The server reads one newline-terminated request. Keep the read half open.
     let mut reader = BufReader::new(socket);
@@ -134,6 +145,7 @@ fn stream(path: &Path, tx: &SyncSender<Message>, delay: &mut Duration) -> Result
     }
     tracing::debug!(socket = %path.display(), "connected to Niri IPC");
     reader.get_mut().shutdown(Shutdown::Write)?;
+    reader.get_mut().set_read_timeout(None)?;
     *delay = Duration::from_millis(250);
     while {
         line.clear();

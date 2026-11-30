@@ -7,7 +7,7 @@ newline-delimited JSON `EventStream` request and blocks on incoming lines. It
 forwards focus, window, layout, workspace, and overview events through a
 bounded channel. On disconnect it clears cached state and backs off from 250 ms
 to 5 seconds between reconnect attempts. The next connection supplies fresh
-window and workspace snapshots. If the original socket disappears, pingui can
+window and workspace snapshots. If the original socket becomes unreachable, pingui can
 find a replacement for the same Wayland display in the same directory.
 
 The main thread applies queued events and resolves the global focused window
