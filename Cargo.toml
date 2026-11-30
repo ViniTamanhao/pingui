@@ -1,0 +1,28 @@
+[package]
+name = "pingui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Animated focus overlay for Niri"
+
+[dependencies]
+anyhow = "1"
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+clap = { version = "4.5", default-features = false, features = ["std", "help", "usage", "error-context"] }
+dirs = "6"
+memmap2 = "0.9"
+rustix = { version = "1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
