@@ -11,12 +11,14 @@ window and workspace snapshots. If the original socket becomes unreachable, ping
 find a replacement for the same Wayland display in the same directory.
 
 The main thread applies queued events and resolves the global focused window
-against its active workspace and named Wayland output. The target rectangle is
-the visual tile in output-local logical coordinates. Niri reports the target
-position of its own layout animation. pingui interpolates separately, so its
-movement can differ from a compositor animation in flight. When geometry is
-unavailable or fullscreen, focus is empty, or overview opens, the affected
-overlay fades away.
+against its active workspace and named Wayland output. When Niri supplies the
+tile position, pingui uses its output-local logical coordinates directly.
+Otherwise, pingui estimates tiled coordinates from the window sizes and
+scrolling indices, the Wayland layer's configured logical size, and the
+configured gaps and struts. The camera offset is tracked per workspace.
+The estimate can differ from Niri after manual scrolling or with layout
+features such as tabbed columns. When geometry is unavailable or fullscreen,
+focus is empty, or overview opens, the affected overlay fades away.
 
 ## Motion and frame pacing
 
@@ -43,6 +45,9 @@ lets pointer events reach surfaces underneath it. Outputs have independent
 surfaces, so a monitor switch fades out the old surface and fades in the new
 one. Output removal destroys its surface.
 
+Each named output gets a layer surface and an initial transparent commit.
+The main loop flushes the Wayland connection after processing updates.
+
 The CPU renderer writes premultiplied ARGB8888 pixels to sealed
 `memfd`-backed shared buffers. It shades the rounded-rectangle boundary with a
 signed distance, anti-aliases the edge, then applies a finite Gaussian falloff
@@ -54,5 +59,5 @@ Each output uses at most two SHM buffers and reuses a buffer only after the
 compositor releases it. The renderer tracks previous content per buffer and
 previous damage per surface. With the scrim off it writes and damages the old
 and new ring bands. A change to global scrim alpha refreshes the entire
-output. Settling trims spare released storage, and a fully faded surface
-without a target is destroyed.
+output. Settling trims spare released storage. When focus clears, the surface stays
+mapped with transparent pixels until the next target or output removal.

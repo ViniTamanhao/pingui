@@ -10,10 +10,8 @@ animation settles, pingui stops requesting frames and waits for events.
 - Arch Linux with a running Niri Wayland session.
 - [mise](https://mise.jdx.dev/) and the Arch C toolchain (`base-devel`).
   mise installs the pinned Rust toolchain.
-- Your Niri build must expose `layout.tile_pos_in_workspace_view` for the
-  windows you want to highlight. Niri 26.04 supplies positions for floating
-  windows. Visible tiled windows require a build containing
-  [Niri PR #4711](https://github.com/niri-wm/niri/pull/4711).
+- On Niri 26.04, pingui estimates tiled positions from the scrolling layout.
+  Match the `[layout]` settings to your Niri gaps and reserved panel space.
 
 ## Install and run
 
@@ -44,9 +42,8 @@ layout {
 }
 ```
 
-On a build that only reports floating coordinates, keep the native focus ring
-as a fallback for tiled windows. You can also keep the native ring and use
-pingui for the scrim alone with `focus_ring.enabled = false`.
+To keep the native ring and use pingui for the scrim alone, set
+`focus_ring.enabled = false`.
 
 ## Autostart with systemd
 

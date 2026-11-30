@@ -23,6 +23,7 @@ pub struct Window {
 
 #[derive(Debug, Deserialize)]
 pub struct Layout {
+    pub pos_in_scrolling_layout: Option<(usize, usize)>,
     pub tile_size: (f64, f64),
     pub tile_pos_in_workspace_view: Option<(f64, f64)>,
 }
@@ -36,32 +37,40 @@ pub struct Workspace {
 
 #[derive(Debug, Deserialize)]
 pub enum Event {
-    WindowsChanged {
-        windows: Vec<Window>,
-    },
-    WindowOpenedOrChanged {
-        window: Window,
-    },
-    WindowClosed {
-        id: u64,
-    },
-    WindowFocusChanged {
-        id: Option<u64>,
-    },
-    WindowLayoutsChanged {
-        changes: Vec<(u64, Layout)>,
-    },
-    WorkspacesChanged {
-        workspaces: Vec<Workspace>,
-    },
-    WorkspaceActivated {
-        id: u64,
-    },
-    OverviewOpenedOrClosed {
-        is_open: bool,
-    },
-    #[serde(other)]
-    Other,
+    WindowsChanged { windows: Vec<Window> },
+    WindowOpenedOrChanged { window: Window },
+    WindowClosed { id: u64 },
+    WindowFocusChanged { id: Option<u64> },
+    WindowLayoutsChanged { changes: Vec<(u64, Layout)> },
+    WorkspacesChanged { workspaces: Vec<Workspace> },
+    WorkspaceActivated { id: u64 },
+    OverviewOpenedOrClosed { is_open: bool },
+}
+
+fn parse_event(line: &str) -> Result<Option<Event>> {
+    let value: serde_json::Value = serde_json::from_str(line)?;
+    if value.as_str().is_some() {
+        tracing::trace!(event = value.as_str(), "ignoring Niri event");
+        return Ok(None);
+    }
+    let Some(object) = value.as_object().filter(|object| object.len() == 1) else {
+        bail!("expected a Niri event with one top-level key");
+    };
+    let key = object.keys().next().context("missing Niri event key")?;
+    match key.as_str() {
+        "WorkspacesChanged"
+        | "WorkspaceActivated"
+        | "WindowsChanged"
+        | "WindowOpenedOrChanged"
+        | "WindowClosed"
+        | "WindowFocusChanged"
+        | "WindowLayoutsChanged"
+        | "OverviewOpenedOrClosed" => Ok(Some(serde_json::from_value(value)?)),
+        _ => {
+            tracing::trace!(event = key, "ignoring Niri event");
+            Ok(None)
+        }
+    }
 }
 
 pub enum Message {
@@ -143,7 +152,7 @@ fn stream(path: &Path, tx: &SyncSender<Message>, delay: &mut Duration) -> Result
     {
         bail!("Niri rejected EventStream");
     }
-    tracing::debug!(socket = %path.display(), "connected to Niri IPC");
+    tracing::info!(socket = %path.display(), "connected to Niri IPC");
     reader.get_mut().shutdown(Shutdown::Write)?;
     reader.get_mut().set_read_timeout(None)?;
     *delay = Duration::from_millis(250);
@@ -151,15 +160,38 @@ fn stream(path: &Path, tx: &SyncSender<Message>, delay: &mut Duration) -> Result
         line.clear();
         reader.read_line(&mut line)? != 0
     } {
-        match serde_json::from_str(&line) {
-            Ok(Event::Other) => {}
-            Ok(event) => {
+        match parse_event(&line) {
+            Ok(None) => {}
+            Ok(Some(event)) => {
                 if tx.send(Message::Event(event)).is_err() {
                     return Ok(());
                 }
             }
-            Err(error) => tracing::debug!(%error, "skipping unrecognized Niri event"),
+            Err(error) => tracing::debug!(%error, "skipping malformed Niri event"),
         }
     }
     bail!("event stream ended")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_unknown_events_and_checks_known_payloads() -> Result<()> {
+        for line in [
+            r#""ConfigLoaded""#,
+            r#"{"ConfigLoaded":{"failed":false}}"#,
+            r#"{"KeyboardLayoutsChanged":{"keyboard_layouts":{"names":["English"],"current_idx":0}}}"#,
+            r#"{"WindowFocusTimestampChanged":{"id":7,"focus_timestamp":null}}"#,
+        ] {
+            assert!(parse_event(line)?.is_none());
+        }
+        assert!(matches!(
+            parse_event(r#"{"WindowFocusChanged":{"id":7}}"#)?,
+            Some(Event::WindowFocusChanged { id: Some(7) })
+        ));
+        assert!(parse_event(r#"{"WindowFocusChanged":{"id":"7"}}"#).is_err());
+        Ok(())
+    }
 }

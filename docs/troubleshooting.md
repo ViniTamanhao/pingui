@@ -11,10 +11,13 @@ niri msg --json focused-window
 niri msg --json layers
 ```
 
-A focused-window response with `layout.tile_pos_in_workspace_view: null`
-means pingui has no position to draw. On Niri 26.04, test with a floating window.
-For visible tiled windows, use a Niri build with
-[the scrolling-layout IPC change](https://github.com/niri-wm/niri/pull/4711).
+On Niri 26.04, tiled windows can report `layout.tile_pos_in_workspace_view: null`.
+pingui estimates their coordinates from the workspace's column and row indices.
+If the ring is offset, match `layout.gaps`, `layout.center_focused_column`, and
+`layout.struts` to the compositor and any reserved panel space. A newer build
+with [Niri PR #4711](https://github.com/niri-wm/niri/pull/4711) can supply the
+position directly for visible tiles. A window with neither coordinates nor
+scrolling layout indices has no position to draw.
 Overview, absent focus, and fullscreen all hide the overlay. When IPC has no
 explicit fullscreen field, pingui treats an output-sized tile as fullscreen.
 A normal window configured to fill the exact output dimensions can trigger
@@ -27,8 +30,8 @@ journalctl --user -u pingui.service -b
 systemctl --user show-environment | grep -E '^(NIRI_SOCKET|WAYLAND_DISPLAY)='
 ```
 
-Set `RUST_LOG=pingui=debug` when running in a terminal to log IPC and Wayland
-lifecycle details. If direct launch works and the service lacks the two
+Set `RUST_LOG=info` when running in a terminal to log the IPC connection,
+output dimensions, and focus targets. If direct launch works and the service lacks the two
 variables above, import them from a Niri terminal and restart the service.
 
 ## Multiple monitors and resource usage

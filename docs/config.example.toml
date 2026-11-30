@@ -22,3 +22,15 @@ max_duration_ms = 700
 enabled = false
 dim_opacity = 0.15
 fade_ms = 150
+
+# Used to estimate positions when Niri omits tiled window coordinates.
+[layout]
+gaps = 16.0
+center_focused_column = "never"
+
+[layout.struts]
+# Include any reserved panel space, such as a Waybar at the top.
+top = 0.0
+bottom = 0.0
+left = 0.0
+right = 0.0

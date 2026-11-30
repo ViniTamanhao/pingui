@@ -26,3 +26,23 @@ Restart pingui to apply changes.
 | `scrim.enabled` | Boolean | `false` | Tint the output outside the animated rounded cutout. |
 | `scrim.dim_opacity` | Number | `0.15` | Maximum alpha of the black tint. Range 0–1. |
 | `scrim.fade_ms` | Integer | `150` | Duration of scrim opacity transitions, in milliseconds. Range 1–5,000. |
+
+## Tiled geometry fallback
+
+These options apply when Niri reports a scrolling-layout index and omits the
+tile's position. Match the gaps and effective reserved space on your monitor.
+The layer-shell configure supplies the output's logical size. Niri's camera
+position is unavailable in this case, so the fallback estimates it from focus
+changes. Manual scrolling and tabbed columns can cause misalignment.
+
+| Key | TOML type | Default | Effect |
+| --- | --- | --- | --- |
+| `layout.gaps` | Number | `16.0` | Gap between columns and stacked tiles, and minimum edge inset in logical pixels. |
+| `layout.center_focused_column` | String | `"never"` | `"always"` centers the focused column. `"never"` and `"on-overflow"` move the camera only as far as needed to reveal the column. |
+| `layout.struts.top` | Number | `0.0` | Reserve space at the top, for example for Waybar. |
+| `layout.struts.bottom` | Number | `0.0` | Reserve space at the bottom. |
+| `layout.struts.left` | Number | `0.0` | Reserve space on the left. |
+| `layout.struts.right` | Number | `0.0` | Reserve space on the right. |
+
+You can use `[layout.outer_gaps]` as an alias for `[layout.struts]`.
+All gap and strut values accept 0–4096 logical pixels.

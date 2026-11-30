@@ -41,6 +41,18 @@ impl Damage {
 }
 
 impl Frame {
+    pub const TRANSPARENT: Self = Self {
+        bounds: Rect {
+            x: 0.,
+            y: 0.,
+            width: 1.,
+            height: 1.,
+        },
+        radius: 0.,
+        ring_alpha: 0.,
+        scrim: 0,
+    };
+
     fn padding(self, ring: &Ring) -> f64 {
         if self.ring_alpha > 0. {
             ring.width + ring.glow_radius + 1.

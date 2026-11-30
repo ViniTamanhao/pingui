@@ -1,6 +1,6 @@
 mod render;
 
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, io::ErrorKind, time::Instant};
 
 use anyhow::{Context, Result, ensure};
 use calloop::{EventLoop, channel};
@@ -8,7 +8,9 @@ use calloop_wayland_source::WaylandSource;
 use memmap2::{MmapMut, MmapOptions};
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create};
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, delegate_noop,
+    Connection, Dispatch, QueueHandle,
+    backend::WaylandError,
+    delegate_noop,
     protocol::{
         wl_buffer, wl_callback, wl_compositor, wl_output, wl_region, wl_registry, wl_shm,
         wl_shm_pool, wl_surface,
@@ -40,6 +42,7 @@ pub fn run(config: Config) -> Result<()> {
         state: State::default(),
         globals: Globals::default(),
         outputs: HashMap::new(),
+        targets_dirty: true,
     };
     queue.roundtrip(&mut app)?;
     app.globals.required()?;
@@ -49,13 +52,19 @@ pub fn run(config: Config) -> Result<()> {
         .insert_source(ipc::start()?, |event, _, app: &mut App| {
             if let channel::Event::Msg(message) = event {
                 app.state.apply(message);
+                app.targets_dirty = true;
             }
         })
         .map_err(|error| error.error)?;
-    WaylandSource::new(connection, queue).insert(event_loop.handle())?;
+    WaylandSource::new(connection.clone(), queue).insert(event_loop.handle())?;
     loop {
         event_loop.dispatch(None, &mut app)?;
         app.update(&qh)?;
+        match connection.flush() {
+            Ok(()) => {}
+            Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error).context("flushing Wayland requests"),
+        }
     }
 }
 
@@ -91,12 +100,15 @@ struct App {
     state: State,
     globals: Globals,
     outputs: HashMap<u32, Output>,
+    targets_dirty: bool,
 }
 
 struct Output {
     proxy: wl_output::WlOutput,
     name: String,
     layer: Option<Layer>,
+    closed: bool,
+    focus: Option<Focus>,
 }
 
 impl App {
@@ -107,19 +119,38 @@ impl App {
             return Ok(());
         }
         for (&id, output) in &mut self.outputs {
-            if output.layer.is_none() && self.state.has_position_on(&output.name) {
+            if output.layer.is_none() && !output.closed && !output.name.is_empty() {
                 output.layer = Some(Layer::new(compositor, shell, &output.proxy, qh, id));
             }
             let Some(layer) = &mut output.layer else {
                 continue;
             };
-            let focus = layer
-                .size
-                .and_then(|size| self.state.focus(&output.name, size));
-            if layer.update(shm, qh, id, focus, config)? {
-                output.layer = None;
+            if self.targets_dirty {
+                let focus = layer
+                    .size
+                    .and_then(|size| self.state.focus(&output.name, size, &config.layout));
+                if output.focus != focus {
+                    if let Some(Focus {
+                        id,
+                        bounds:
+                            Rect {
+                                x,
+                                y,
+                                width,
+                                height,
+                            },
+                    }) = focus
+                    {
+                        tracing::info!(output = %output.name, window = id, x, y, width, height, "focus target updated");
+                    } else {
+                        tracing::info!(output = %output.name, "focus target cleared");
+                    }
+                    output.focus = focus;
+                }
             }
+            layer.update(shm, qh, id, output.focus, config)?;
         }
+        self.targets_dirty = false;
         Ok(())
     }
 }
@@ -172,7 +203,6 @@ impl Layer {
         }
     }
 
-    /// Returns true when the surface can be destroyed and its SHM storage reclaimed.
     fn update(
         &mut self,
         shm: &wl_shm::WlShm,
@@ -180,51 +210,66 @@ impl Layer {
         id: u32,
         focus: Option<Focus>,
         config: &Config,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         let Some(size) = self.size else {
-            return Ok(false);
+            return Ok(());
         };
-        if let Some(focus) = focus.filter(|_| self.motion.is_none()) {
-            self.motion = Some(Motion::new(focus, config));
-        }
-        let Some(motion) = &mut self.motion else {
-            return Ok(false);
-        };
-        motion.retarget(focus, config);
         if self.pending.is_some() {
-            return Ok(false);
+            return Ok(());
         }
         self.buffers
             .retain(|buffer| buffer.busy || buffer.size == size);
-        let changed_size = self.last_size != Some(size);
-        if !motion.active() {
-            let frame = motion.frame(config);
-            if focus.is_none() && frame.ring_alpha == 0. && frame.scrim == 0 {
-                return Ok(true);
-            }
-            if !changed_size && self.last_frame == Some(frame) {
-                if self.buffers.len() > 1 {
-                    if let Some(index) = self.buffers.iter().position(|buffer| !buffer.busy) {
-                        self.buffers.swap_remove(index);
-                    }
-                }
-                return Ok(false);
-            }
+
+        // Map the first configure with transparent pixels and no frame callback.
+        if self.last_size.is_none() {
+            self.present(shm, qh, id, Frame::TRANSPARENT, config, false)?;
         }
+        if let Some(focus) = focus.filter(|_| self.motion.is_none()) {
+            self.motion = Some(Motion::new(focus, config));
+        }
+        let (frame, active) = if let Some(motion) = &mut self.motion {
+            motion.retarget(focus, config);
+            motion.advance(config);
+            let frame = motion.frame(config);
+            if focus.is_none() && !motion.active() {
+                self.motion = None;
+                (Frame::TRANSPARENT, false)
+            } else {
+                (frame, motion.active())
+            }
+        } else {
+            (Frame::TRANSPARENT, false)
+        };
+
+        if !active && self.last_size == Some(size) && self.last_frame == Some(frame) {
+            if self.buffers.len() > 1 {
+                if let Some(index) = self.buffers.iter().position(|buffer| !buffer.busy) {
+                    self.buffers.swap_remove(index);
+                }
+            }
+            return Ok(());
+        }
+        self.present(shm, qh, id, frame, config, active)
+    }
+
+    fn present(
+        &mut self,
+        shm: &wl_shm::WlShm,
+        qh: &QueueHandle<App>,
+        id: u32,
+        frame: Frame,
+        config: &Config,
+        active: bool,
+    ) -> Result<()> {
+        let Some(size) = self.size else { return Ok(()) };
+        let changed_size = self.last_size != Some(size);
         let free = self
             .buffers
             .iter()
             .position(|buffer| !buffer.busy && buffer.size == size);
         if free.is_none() && self.buffers.len() >= 2 {
-            return Ok(false);
+            return Ok(());
         }
-
-        motion.advance(config);
-        let frame = motion.frame(config);
-        if focus.is_none() && !motion.active() && frame.ring_alpha == 0. && frame.scrim == 0 {
-            return Ok(true);
-        }
-
         let index = if let Some(index) = free {
             index
         } else {
@@ -253,13 +298,14 @@ impl Layer {
                 );
             }
         }
-        if motion.active() {
+        if active {
             self.pending = Some(self.surface.frame(qh, id));
         }
         self.surface.commit();
         self.last_size = Some(size);
         self.last_frame = Some(frame);
-        Ok(false)
+        tracing::trace!(output_id = id, active, "committed Wayland frame");
+        Ok(())
     }
 }
 
@@ -457,6 +503,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                             proxy,
                             name: String::new(),
                             layer: None,
+                            closed: false,
+                            focus: None,
                         },
                     );
                 }
@@ -510,16 +558,22 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for App {
                 height,
             } => {
                 role.ack_configure(serial);
-                layer.size = match (i32::try_from(width), i32::try_from(height)) {
-                    (Ok(w), Ok(h)) if w > 0 && h > 0 => Some((w, h)),
-                    _ => None,
-                };
+                if let (Ok(w @ 1..), Ok(h @ 1..)) = (i32::try_from(width), i32::try_from(height)) {
+                    let size = Some((w, h));
+                    if layer.size != size {
+                        layer.size = size;
+                        app.targets_dirty = true;
+                        tracing::info!(output = %output.name, width, height, "Wayland overlay configured");
+                    } else {
+                        layer.surface.commit();
+                    }
+                }
             }
             zwlr_layer_surface_v1::Event::Closed => {
                 tracing::debug!(output = %output.name, "layer surface closed");
                 output.layer = None;
-                // A closing output may still have a stale IPC focus until its next update.
-                output.name.clear();
+                output.closed = true;
+                output.focus = None;
             }
             _ => {}
         }

@@ -17,6 +17,7 @@ pub struct Config {
     pub focus_ring: Ring,
     pub animation: Animation,
     pub scrim: Scrim,
+    pub layout: Layout,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +126,42 @@ impl Default for Scrim {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Layout {
+    pub gaps: f64,
+    #[serde(alias = "outer_gaps")]
+    pub struts: Struts,
+    pub center_focused_column: CenterFocusedColumn,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            gaps: 16.,
+            struts: Struts::default(),
+            center_focused_column: CenterFocusedColumn::Never,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Struts {
+    pub top: f64,
+    pub bottom: f64,
+    pub left: f64,
+    pub right: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CenterFocusedColumn {
+    Never,
+    Always,
+    OnOverflow,
+}
+
 pub fn path() -> Result<PathBuf> {
     Ok(dirs::home_dir()
         .context("could not determine home directory")?
@@ -169,6 +206,16 @@ fn parse(contents: &str) -> Result<Config> {
         ("animation.damping_ratio", anim.damping_ratio, 0.05, 4.),
         ("animation.epsilon", anim.epsilon, 0.001, 2.),
         ("scrim.dim_opacity", scrim.dim_opacity, 0., 1.),
+        ("layout.gaps", config.layout.gaps, 0., 4096.),
+        ("layout.struts.top", config.layout.struts.top, 0., 4096.),
+        (
+            "layout.struts.bottom",
+            config.layout.struts.bottom,
+            0.,
+            4096.,
+        ),
+        ("layout.struts.left", config.layout.struts.left, 0., 4096.),
+        ("layout.struts.right", config.layout.struts.right, 0., 4096.),
     ] {
         if !(min..=max).contains(&value) {
             bail!("{key} must be between {min} and {max}");
