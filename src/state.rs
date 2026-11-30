@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use crate::{animation::Rect, ipc::{Event, Message, Window, Workspace}};
+use crate::{
+    animation::Rect,
+    ipc::{Event, Message, Window, Workspace},
+};
 
 #[derive(Default)]
 pub struct State {
@@ -57,7 +60,11 @@ impl State {
             }
             Event::WorkspaceActivated { id } => {
                 if let Some(output) = self.workspaces.get(&id).and_then(|ws| ws.output.clone()) {
-                    for ws in self.workspaces.values_mut().filter(|ws| ws.output.as_ref() == Some(&output)) {
+                    for ws in self
+                        .workspaces
+                        .values_mut()
+                        .filter(|ws| ws.output.as_ref() == Some(&output))
+                    {
                         ws.is_active = ws.id == id;
                     }
                 }
@@ -67,12 +74,21 @@ impl State {
         }
     }
 
-    pub fn focus(&self, output: &str, surface: (i32, i32)) -> Option<Focus> {
+    fn window_on(&self, output: &str) -> Option<&Window> {
         let window = self.windows.get(&self.focused?)?;
         let workspace = self.workspaces.get(&window.workspace_id?)?;
-        if self.overview || !workspace.is_active || workspace.output.as_deref() != Some(output) {
-            return None;
-        }
+        (!self.overview && workspace.is_active && workspace.output.as_deref() == Some(output))
+            .then_some(window)
+    }
+
+    pub fn has_position_on(&self, output: &str) -> bool {
+        self.window_on(output).is_some_and(|window| {
+            window.is_fullscreen != Some(true) && window.layout.tile_pos_in_workspace_view.is_some()
+        })
+    }
+
+    pub fn focus(&self, output: &str, surface: (i32, i32)) -> Option<Focus> {
+        let window = self.window_on(output)?;
         let (width, height) = window.layout.tile_size;
         // Niri 26.04 exposes fullscreen tile dimensions, but has no explicit flag.
         let fills_output = (width - f64::from(surface.0)).abs() <= 1.
@@ -82,13 +98,24 @@ impl State {
         }
         let (x, y) = window.layout.tile_pos_in_workspace_view?;
         if ![x, y, width, height].iter().all(|v| v.is_finite())
-            || width <= 0. || height <= 0.
-            || x >= f64::from(surface.0) || y >= f64::from(surface.1)
-            || x + width <= 0. || y + height <= 0.
+            || width <= 0.
+            || height <= 0.
+            || x >= f64::from(surface.0)
+            || y >= f64::from(surface.1)
+            || x + width <= 0.
+            || y + height <= 0.
         {
             return None;
         }
-        Some(Focus { id: window.id, bounds: Rect { x, y, width, height } })
+        Some(Focus {
+            id: window.id,
+            bounds: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+        })
     }
 }
 
@@ -97,28 +124,54 @@ mod tests {
     use super::*;
 
     fn apply(state: &mut State, json: &str) {
-        state.apply(Message::Event(serde_json::from_str(json).expect("test event")));
+        state.apply(Message::Event(
+            serde_json::from_str(json).expect("test event"),
+        ));
     }
 
     #[test]
     fn tracks_focus_geometry_overview_workspace_and_fullscreen() {
         let mut state = State::default();
-        apply(&mut state, r#"{"WorkspacesChanged":{"workspaces":[{"id":1,"output":"DP-1","is_active":true},{"id":2,"output":"DP-1","is_active":false}]}}"#);
-        apply(&mut state, r#"{"WindowsChanged":{"windows":[{"id":7,"workspace_id":1,"is_focused":true,"layout":{"tile_size":[400,300],"tile_pos_in_workspace_view":[10,20]}}]}}"#);
+        apply(
+            &mut state,
+            r#"{"WorkspacesChanged":{"workspaces":[{"id":1,"output":"DP-1","is_active":true},{"id":2,"output":"DP-1","is_active":false}]}}"#,
+        );
+        apply(
+            &mut state,
+            r#"{"WindowsChanged":{"windows":[{"id":7,"workspace_id":1,"is_focused":true,"layout":{"tile_size":[400,300],"tile_pos_in_workspace_view":[10,20]}}]}}"#,
+        );
         let screen = (1200, 800);
         assert_eq!(state.focus("DP-1", screen).map(|f| f.bounds.x), Some(10.));
         assert!(state.focus("DP-2", screen).is_none());
         apply(&mut state, r#"{"OverviewOpenedOrClosed":{"is_open":true}}"#);
         assert!(state.focus("DP-1", screen).is_none());
-        apply(&mut state, r#"{"OverviewOpenedOrClosed":{"is_open":false}}"#);
-        apply(&mut state, r#"{"WorkspaceActivated":{"id":2,"focused":true}}"#);
+        apply(
+            &mut state,
+            r#"{"OverviewOpenedOrClosed":{"is_open":false}}"#,
+        );
+        apply(
+            &mut state,
+            r#"{"WorkspaceActivated":{"id":2,"focused":true}}"#,
+        );
         assert!(state.focus("DP-1", screen).is_none());
-        apply(&mut state, r#"{"WorkspaceActivated":{"id":1,"focused":true}}"#);
-        apply(&mut state, r#"{"WindowLayoutsChanged":{"changes":[[7,{"tile_size":[1200,800],"tile_pos_in_workspace_view":[0,0]}]]}}"#);
+        apply(
+            &mut state,
+            r#"{"WorkspaceActivated":{"id":1,"focused":true}}"#,
+        );
+        apply(
+            &mut state,
+            r#"{"WindowLayoutsChanged":{"changes":[[7,{"tile_size":[1200,800],"tile_pos_in_workspace_view":[0,0]}]]}}"#,
+        );
         assert!(state.focus("DP-1", screen).is_none());
-        apply(&mut state, r#"{"WindowLayoutsChanged":{"changes":[[7,{"tile_size":[400,300],"tile_pos_in_workspace_view":null}]]}}"#);
+        apply(
+            &mut state,
+            r#"{"WindowLayoutsChanged":{"changes":[[7,{"tile_size":[400,300],"tile_pos_in_workspace_view":null}]]}}"#,
+        );
         assert!(state.focus("DP-1", screen).is_none());
-        apply(&mut state, r#"{"WindowLayoutsChanged":{"changes":[[7,{"tile_size":[400,300],"tile_pos_in_workspace_view":[40,20]}]]}}"#);
+        apply(
+            &mut state,
+            r#"{"WindowLayoutsChanged":{"changes":[[7,{"tile_size":[400,300],"tile_pos_in_workspace_view":[40,20]}]]}}"#,
+        );
         assert_eq!(state.focus("DP-1", screen).map(|f| f.bounds.x), Some(40.));
         apply(&mut state, r#"{"WindowFocusChanged":{"id":null}}"#);
         assert!(state.focus("DP-1", screen).is_none());

@@ -24,7 +24,13 @@ pub struct Spring<const N: usize> {
 
 impl<const N: usize> Spring<N> {
     pub fn new(value: [f64; N]) -> Self {
-        Self { value, goal: value, velocity: [0.; N], elapsed: 0., moving: false }
+        Self {
+            value,
+            goal: value,
+            velocity: [0.; N],
+            elapsed: 0.,
+            moving: false,
+        }
     }
 
     pub fn retarget(&mut self, goal: [f64; N]) {
@@ -64,8 +70,8 @@ impl<const N: usize> Spring<N> {
             let velocity = (c - decay * s) * v - physics.stiffness * s * x;
             self.value[i] = self.goal[i] + offset;
             self.velocity[i] = velocity;
-            settled &= offset.abs() <= physics.epsilon
-                && velocity.abs() <= physics.epsilon * frequency;
+            settled &=
+                offset.abs() <= physics.epsilon && velocity.abs() <= physics.epsilon * frequency;
         }
         if settled || self.elapsed >= physics.max_duration {
             self.value = self.goal;
@@ -84,7 +90,12 @@ pub struct Fade {
 
 impl Fade {
     pub fn new() -> Self {
-        Self { value: 0., from: 0., goal: 0., elapsed: 0. }
+        Self {
+            value: 0.,
+            from: 0.,
+            goal: 0.,
+            elapsed: 0.,
+        }
     }
 
     pub fn retarget(&mut self, goal: f64) {
@@ -99,7 +110,9 @@ impl Fade {
         if self.moving() {
             self.elapsed += dt;
             let t = (self.elapsed / duration).min(1.);
-            self.value = if t == 1. { self.goal } else {
+            self.value = if t == 1. {
+                self.goal
+            } else {
                 self.from + (self.goal - self.from) * t * t * (3. - 2. * t)
             };
         }
@@ -115,7 +128,12 @@ mod tests {
     use super::*;
 
     fn physics(damping_ratio: f64) -> Physics {
-        Physics { stiffness: 260., damping_ratio, epsilon: 0.05, max_duration: 5. }
+        Physics {
+            stiffness: 260.,
+            damping_ratio,
+            epsilon: 0.05,
+            max_duration: 5.,
+        }
     }
 
     #[test]
@@ -123,7 +141,7 @@ mod tests {
         for damping in [0.5, 1., 2.] {
             let mut spring = Spring::new([0.]);
             spring.retarget([100.]);
-            for _ in 0..600 {
+            for _ in 0..360 {
                 spring.advance(1. / 120., physics(damping));
             }
             assert_eq!(spring.value, [100.]);
@@ -151,7 +169,13 @@ mod tests {
     fn snaps_when_duration_expires() {
         let mut spring = Spring::new([0.]);
         spring.retarget([100.]);
-        spring.advance(0.05, Physics { max_duration: 0.05, ..physics(1.) });
+        spring.advance(
+            0.05,
+            Physics {
+                max_duration: 0.05,
+                ..physics(1.)
+            },
+        );
         assert_eq!(spring.value, [100.]);
         assert!(!spring.moving);
     }

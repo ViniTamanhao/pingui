@@ -1,6 +1,7 @@
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
+    net::Shutdown,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     thread,
@@ -35,14 +36,30 @@ pub struct Workspace {
 
 #[derive(Debug, Deserialize)]
 pub enum Event {
-    WindowsChanged { windows: Vec<Window> },
-    WindowOpenedOrChanged { window: Window },
-    WindowClosed { id: u64 },
-    WindowFocusChanged { id: Option<u64> },
-    WindowLayoutsChanged { changes: Vec<(u64, Layout)> },
-    WorkspacesChanged { workspaces: Vec<Workspace> },
-    WorkspaceActivated { id: u64 },
-    OverviewOpenedOrClosed { is_open: bool },
+    WindowsChanged {
+        windows: Vec<Window>,
+    },
+    WindowOpenedOrChanged {
+        window: Window,
+    },
+    WindowClosed {
+        id: u64,
+    },
+    WindowFocusChanged {
+        id: Option<u64>,
+    },
+    WindowLayoutsChanged {
+        changes: Vec<(u64, Layout)>,
+    },
+    WorkspacesChanged {
+        workspaces: Vec<Workspace>,
+    },
+    WorkspaceActivated {
+        id: u64,
+    },
+    OverviewOpenedOrClosed {
+        is_open: bool,
+    },
     #[serde(other)]
     Other,
 }
@@ -55,20 +72,22 @@ pub enum Message {
 pub fn start() -> Result<Channel<Message>> {
     let original = PathBuf::from(env::var_os("NIRI_SOCKET").context("NIRI_SOCKET is unset")?);
     let (tx, rx) = channel::sync_channel(128);
-    thread::Builder::new().name("niri-ipc".into()).spawn(move || {
-        let mut delay = Duration::from_millis(250);
-        loop {
-            let result = stream(&socket_path(&original), &tx, &mut delay);
-            if tx.send(Message::Reset).is_err() {
-                break;
+    thread::Builder::new()
+        .name("niri-ipc".into())
+        .spawn(move || {
+            let mut delay = Duration::from_millis(250);
+            loop {
+                let result = stream(&socket_path(&original), &tx, &mut delay);
+                if tx.send(Message::Reset).is_err() {
+                    break;
+                }
+                if let Err(error) = result {
+                    tracing::warn!(%error, ?delay, "Niri IPC disconnected");
+                }
+                thread::sleep(delay);
+                delay = (delay * 2).min(Duration::from_secs(5));
             }
-            if let Err(error) = result {
-                tracing::warn!(%error, ?delay, "Niri IPC disconnected");
-            }
-            thread::sleep(delay);
-            delay = (delay * 2).min(Duration::from_secs(5));
-        }
-    })?;
+        })?;
     Ok(rx)
 }
 
@@ -81,7 +100,11 @@ fn socket_path(original: &Path) -> PathBuf {
         return original.to_owned();
     };
     let prefix = format!("niri.{display}.");
-    fs::read_dir(parent).ok().into_iter().flatten().flatten()
+    fs::read_dir(parent)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
         .filter(|entry| {
             entry.file_type().is_ok_and(|kind| {
                 use std::os::unix::fs::FileTypeExt;
@@ -103,10 +126,14 @@ fn stream(path: &Path, tx: &SyncSender<Message>, delay: &mut Duration) -> Result
     let mut reader = BufReader::new(socket);
     let mut line = String::new();
     reader.read_line(&mut line)?;
-    if serde_json::from_str::<serde_json::Value>(&line)?.get("Ok").is_none() {
+    if serde_json::from_str::<serde_json::Value>(&line)?
+        .get("Ok")
+        .is_none()
+    {
         bail!("Niri rejected EventStream");
     }
     tracing::debug!(socket = %path.display(), "connected to Niri IPC");
+    reader.get_mut().shutdown(Shutdown::Write)?;
     *delay = Duration::from_millis(250);
     while {
         line.clear();
