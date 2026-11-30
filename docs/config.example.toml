@@ -1,0 +1,24 @@
+# Sizes are in logical pixels. Colors accept #RRGGBB or #RRGGBBAA.
+[focus_ring]
+enabled = true
+width = 3.0
+corner_radius = 10.0
+color = "#7dd3fc"
+# A horizontal gradient replaces the solid color when set.
+# gradient = ["#7dd3fc", "#c4b5fd"]
+glow_radius = 9.0
+glow_opacity = 0.24
+# Use "fade_out" to show the ring only during a focus transition.
+settle_behavior = "stay_visible"
+
+[animation]
+stiffness = 420.0
+damping_ratio = 0.9
+epsilon = 0.15
+max_duration_ms = 700
+
+[scrim]
+# The scrim dims everything outside the focused tile on its monitor.
+enabled = false
+dim_opacity = 0.15
+fade_ms = 150
