@@ -197,8 +197,8 @@ pub(super) fn draw(
                 let coverage =
                     (distance + 0.5).clamp(0., 1.) * (ring.width - distance + 0.5).clamp(0., 1.);
                 let outer = distance - ring.width;
-                let halo = if glow > 0. && outer > 0. && outer < ring.glow_radius {
-                    let t = outer / ring.glow_radius;
+                let halo = if glow > 0. && outer > -0.5 && outer < ring.glow_radius {
+                    let t = outer.max(0.) / ring.glow_radius;
                     glow * ((-4.5 * t * t).exp() - (-4.5_f64).exp())
                 } else {
                     0.

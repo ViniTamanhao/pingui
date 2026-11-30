@@ -379,7 +379,10 @@ impl Motion {
     }
 
     fn active(&self) -> bool {
-        self.geometry.moving || self.ring.moving() || self.scrim.moving() || self.fade_after_settle
+        (self.focus.is_some() && self.geometry.moving)
+            || self.ring.moving()
+            || self.scrim.moving()
+            || self.fade_after_settle
     }
 
     fn advance(&mut self, config: &Config) {
